@@ -7,12 +7,21 @@ import type { PriceMap, PriceUpdate, ConnectionStatus } from "./types";
 const MAX_HISTORY = 120;
 
 /**
- * Hook that connects to the SSE price stream.
- * Returns live prices, price history (for sparklines), and connection status.
+ * Hook that connects to the SSE price stream at /api/stream/prices.
+ *
+ * Returns live prices, per-ticker price history (for sparklines), and the
+ * connection status.
+ *
+ * Reconnection is left entirely to EventSource, which retries on its own using
+ * the `retry: 1000` directive the backend sends. We only read `readyState` to
+ * report status - hand-rolling a retry loop here would race the browser's.
+ *
+ * Sparkline history accumulates on the client from the stream since page load,
+ * so it starts empty and fills in. That is the intended behaviour.
  */
 export function usePrices() {
   const [prices, setPrices] = useState<PriceMap>({});
-  const [status, setStatus] = useState<ConnectionStatus>("connecting");
+  const [status, setStatus] = useState<ConnectionStatus>("reconnecting");
   const historyRef = useRef<Record<string, number[]>>({});
 
   const getHistory = useCallback((ticker: string): number[] => {
@@ -20,51 +29,43 @@ export function usePrices() {
   }, []);
 
   useEffect(() => {
-    let es: EventSource | null = null;
-    let retryTimeout: ReturnType<typeof setTimeout>;
+    const es = new EventSource("/api/stream/prices");
+    const history = historyRef.current;
 
-    function connect() {
-      setStatus("connecting");
-      es = new EventSource("/api/stream/prices");
+    es.onopen = () => {
+      setStatus("connected");
+    };
 
-      es.onopen = () => {
-        setStatus("connected");
-      };
+    es.onmessage = (event) => {
+      let data: Record<string, PriceUpdate>;
+      try {
+        data = JSON.parse(event.data);
+      } catch {
+        return; // Ignore malformed events.
+      }
+      if (!data || typeof data !== "object") return;
 
-      es.onmessage = (event) => {
-        try {
-          const data: Record<string, PriceUpdate> = JSON.parse(event.data);
-          setPrices(data);
+      setPrices(data);
 
-          // Accumulate price history for sparklines
-          for (const [ticker, update] of Object.entries(data)) {
-            if (!historyRef.current[ticker]) {
-              historyRef.current[ticker] = [];
-            }
-            const arr = historyRef.current[ticker];
-            arr.push(update.price);
-            if (arr.length > MAX_HISTORY) {
-              arr.shift();
-            }
-          }
-        } catch {
-          // Ignore malformed events
+      // Accumulate price history for the sparklines.
+      for (const [ticker, update] of Object.entries(data)) {
+        if (typeof update?.price !== "number") continue;
+        const arr = history[ticker] ?? (history[ticker] = []);
+        arr.push(update.price);
+        if (arr.length > MAX_HISTORY) {
+          arr.shift();
         }
-      };
+      }
+    };
 
-      es.onerror = () => {
-        setStatus("disconnected");
-        es?.close();
-        // EventSource retries automatically, but we manually handle for status
-        retryTimeout = setTimeout(connect, 2000);
-      };
-    }
-
-    connect();
+    es.onerror = () => {
+      // EventSource sets readyState to CONNECTING while it retries by itself,
+      // and to CLOSED only when it has given up for good.
+      setStatus(es.readyState === EventSource.CLOSED ? "disconnected" : "reconnecting");
+    };
 
     return () => {
-      es?.close();
-      clearTimeout(retryTimeout);
+      es.close();
     };
   }, []);
 

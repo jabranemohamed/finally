@@ -10,28 +10,68 @@ import type {
 
 const BASE = "/api";
 
+/** An HTTP error carrying the backend's `{"detail": "..."}` message. */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+/**
+ * Unique id for client-side-only records (optimistic chat messages).
+ * `crypto.randomUUID` only exists in secure contexts, so fall back to a
+ * random string when the app is served over plain HTTP on a LAN address.
+ */
+export function uid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     headers: { "Content-Type": "application/json" },
     ...init,
   });
+
   if (!res.ok) {
+    // The backend reports validation failures as 400 with {"detail": "..."}.
+    // Surface that text directly so the UI can show something a user understands.
     const body = await res.text();
-    throw new Error(`${res.status}: ${body}`);
+    let detail = body;
+    try {
+      const parsed = JSON.parse(body);
+      if (parsed && typeof parsed.detail === "string") {
+        detail = parsed.detail;
+      }
+    } catch {
+      // Not JSON - fall back to the raw body.
+    }
+    throw new ApiError(res.status, detail || `Request failed (${res.status})`);
   }
+
   return res.json();
 }
 
+/** GET /api/portfolio - field names per TEAM.md 2.1. */
 export async function getPortfolio(): Promise<Portfolio> {
   const data = await request<{
-    positions: Portfolio["positions"];
-    cash: number;
-    total_value: number;
+    positions?: Portfolio["positions"];
+    cash_balance?: number;
+    total_value?: number;
+    total_unrealized_pnl?: number;
   }>("/portfolio");
+
   return {
-    positions: data.positions,
-    cash_balance: data.cash,
-    total_value: data.total_value,
+    positions: data.positions ?? [],
+    cash_balance: data.cash_balance ?? 0,
+    total_value: data.total_value ?? 0,
+    total_unrealized_pnl: data.total_unrealized_pnl ?? 0,
   };
 }
 
@@ -44,13 +84,14 @@ export async function executeTrade(trade: TradeRequest): Promise<TradeResponse> 
 }
 
 export async function getPortfolioHistory(): Promise<PortfolioSnapshot[]> {
-  const data = await request<{ snapshots: PortfolioSnapshot[] }>("/portfolio/history");
-  return data.snapshots;
+  const data = await request<{ snapshots?: PortfolioSnapshot[] }>("/portfolio/history");
+  return data.snapshots ?? [];
 }
 
+/** GET /api/watchlist - items per TEAM.md 2.1. */
 export async function getWatchlist(): Promise<WatchlistItem[]> {
-  const data = await request<{ watchlist: WatchlistItem[] }>("/watchlist");
-  return data.watchlist;
+  const data = await request<{ items?: WatchlistItem[] }>("/watchlist");
+  return data.items ?? [];
 }
 
 export async function addToWatchlist(ticker: string): Promise<void> {
@@ -61,44 +102,71 @@ export async function addToWatchlist(ticker: string): Promise<void> {
 }
 
 export async function removeFromWatchlist(ticker: string): Promise<void> {
-  await request(`/watchlist/${ticker}`, { method: "DELETE" });
+  await request(`/watchlist/${encodeURIComponent(ticker)}`, { method: "DELETE" });
 }
 
+/**
+ * POST /api/chat -> {message, trades[], watchlist_changes[], errors[]}.
+ *
+ * `errors[]` is the authoritative, deduped list: the backend already folds every
+ * per-action `error` into it (app/routes/chat.py `_collect_errors`). Reading both
+ * would show each failure twice, so the per-action `error` key is used only to
+ * tell a failed action apart from an executed one.
+ */
 export async function sendChatMessage(message: string): Promise<ChatResponse> {
   const data = await request<{
-    message: string;
-    trades: Array<{ ticker: string; side: string; quantity: number; price: number; status?: string; error?: string }>;
-    watchlist_changes: Array<{ ticker: string; action: string; status?: string; error?: string }>;
+    message?: string;
+    trades?: Array<{
+      ticker: string;
+      side?: string;
+      quantity?: number;
+      price?: number;
+      status?: string;
+      error?: string;
+    }>;
+    watchlist_changes?: Array<{
+      ticker: string;
+      action?: string;
+      status?: string;
+      error?: string;
+    }>;
+    errors?: string[];
   }>("/chat", {
     method: "POST",
     body: JSON.stringify({ message }),
   });
 
-  const executedTrades = data.trades
-    .filter((t) => t.status === "executed")
+  const trades = data.trades ?? [];
+  const watchlistChanges = data.watchlist_changes ?? [];
+
+  const executedTrades: TradeResponse[] = trades
+    .filter((t) => !t.error)
     .map((t) => ({
-      id: crypto.randomUUID(),
+      id: uid(),
       ticker: t.ticker,
-      side: t.side as "buy" | "sell",
-      quantity: t.quantity,
-      price: t.price,
+      side: (t.side === "sell" ? "sell" : "buy") as "buy" | "sell",
+      quantity: t.quantity ?? 0,
+      price: t.price ?? 0,
       executed_at: new Date().toISOString(),
     }));
 
-  const errors = data.trades
-    .filter((t) => t.error)
-    .map((t) => t.error!);
+  const appliedWatchlistChanges = watchlistChanges
+    .filter((w) => !w.error)
+    .map((w) => ({
+      ticker: w.ticker,
+      action: (w.action === "remove" ? "remove" : "add") as "add" | "remove",
+    }));
+
+  const errors = data.errors ?? [];
 
   const assistantMessage: ChatMessage = {
-    id: crypto.randomUUID(),
+    id: uid(),
     role: "assistant",
-    content: data.message,
+    content: data.message ?? "",
     actions: {
       trades: executedTrades.length > 0 ? executedTrades : undefined,
-      watchlist_changes: data.watchlist_changes.length > 0 ? data.watchlist_changes.map((w) => ({
-        ticker: w.ticker,
-        action: w.action as "add" | "remove",
-      })) : undefined,
+      watchlist_changes:
+        appliedWatchlistChanges.length > 0 ? appliedWatchlistChanges : undefined,
       errors: errors.length > 0 ? errors : undefined,
     },
     created_at: new Date().toISOString(),

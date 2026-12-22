@@ -222,3 +222,6 @@ db/finally.db-wal
 backend/static/
 
 .DS_Store
+# Playwright E2E artifacts
+test/test-results/
+test/playwright-report/

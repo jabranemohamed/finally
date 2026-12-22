@@ -14,8 +14,11 @@
   --color-accent-purple: #753991;
   --color-gain: #26a641;
   --color-loss: #f85149;
-  --font-mono: "Geist Mono", ui-monospace, monospace;
-  --font-sans: "Geist", ui-sans-serif, sans-serif;
+  /* Platform monospace stack - no webfont fetch, so the build needs no network. */
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, "Menlo", "Consolas",
+    "DejaVu Sans Mono", "Liberation Mono", monospace;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Helvetica Neue",
+    Arial, sans-serif;
 }
 
 body {

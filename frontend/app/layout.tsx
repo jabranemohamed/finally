@@ -1,15 +1,16 @@
 import type { Metadata } from "next";
-import { Geist_Mono } from "next/font/google";
 import "./globals.css";
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
+// Deliberately no `next/font/google`: it fetches the font at build time, which
+// makes `npm run build` (and therefore the Docker image build) fail outright on
+// any network that cannot reach fonts.googleapis.com. The terminal aesthetic is
+// served just as well by the platform monospace stack in globals.css, and the
+// build stays self-contained.
 
 export const metadata: Metadata = {
   title: "FinAlly - AI Trading Workstation",
-  description: "AI-powered trading workstation with live market data and portfolio management",
+  description:
+    "AI-powered trading workstation with live market data and portfolio management",
 };
 
 export default function RootLayout({
@@ -19,9 +20,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark">
-      <body className={`${geistMono.variable} antialiased`}>
-        {children}
-      </body>
+      <body className="antialiased">{children}</body>
     </html>
   );
 }

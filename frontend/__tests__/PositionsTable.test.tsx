@@ -24,31 +24,58 @@ const mockPositions: Position[] = [
 ];
 
 describe("PositionsTable", () => {
-  it("shows empty message when no positions", () => {
+  it("keeps the container mounted and shows an empty state with no positions", () => {
     render(<PositionsTable positions={[]} />);
-    expect(screen.getByText("No open positions")).toBeInTheDocument();
+
+    expect(screen.getByTestId("positions-table")).toBeInTheDocument();
+    expect(screen.getByTestId("positions-empty")).toHaveTextContent("No open positions");
   });
 
-  it("renders position tickers", () => {
+  it("renders one row per position, keyed by ticker", () => {
     render(<PositionsTable positions={mockPositions} />);
-    expect(screen.getByText("AAPL")).toBeInTheDocument();
-    expect(screen.getByText("TSLA")).toBeInTheDocument();
+
+    expect(screen.getByTestId("position-row-AAPL")).toBeInTheDocument();
+    expect(screen.getByTestId("position-row-TSLA")).toBeInTheDocument();
+    expect(screen.queryByTestId("positions-empty")).not.toBeInTheDocument();
   });
 
-  it("renders quantities", () => {
+  it("puts each asserted value in its own element", () => {
     render(<PositionsTable positions={mockPositions} />);
-    expect(screen.getByText("10")).toBeInTheDocument();
-    expect(screen.getByText("5")).toBeInTheDocument();
+
+    expect(screen.getByTestId("position-quantity-AAPL")).toHaveTextContent("10");
+    expect(screen.getByTestId("position-avg-cost-AAPL")).toHaveTextContent("180.00");
+    expect(screen.getByTestId("position-current-price-AAPL")).toHaveTextContent("190.00");
+    expect(screen.getByTestId("position-pnl-AAPL")).toHaveTextContent("$100.00");
+    expect(screen.getByTestId("position-pnl-pct-AAPL")).toHaveTextContent("+5.56%");
   });
 
-  it("renders the Positions heading", () => {
+  it("renders a losing position with negative values", () => {
     render(<PositionsTable positions={mockPositions} />);
-    expect(screen.getByText("Positions")).toBeInTheDocument();
+
+    expect(screen.getByTestId("position-pnl-TSLA")).toHaveTextContent("-$50.00");
+    expect(screen.getByTestId("position-pnl-pct-TSLA")).toHaveTextContent("-4.00%");
+  });
+
+  it("colours profit green and loss red", () => {
+    render(<PositionsTable positions={mockPositions} />);
+
+    expect(screen.getByTestId("position-pnl-AAPL")).toHaveClass("text-gain");
+    expect(screen.getByTestId("position-pnl-TSLA")).toHaveClass("text-loss");
+  });
+
+  it("trims float noise from fractional share counts", () => {
+    render(
+      <PositionsTable
+        positions={[{ ...mockPositions[0], quantity: 2.5000000000000004 }]}
+      />
+    );
+
+    expect(screen.getByTestId("position-quantity-AAPL")).toHaveTextContent("2.5");
   });
 
   it("renders column headers", () => {
     render(<PositionsTable positions={mockPositions} />);
-    expect(screen.getByText("Ticker")).toBeInTheDocument();
+
     expect(screen.getByText("Qty")).toBeInTheDocument();
     expect(screen.getByText("Avg Cost")).toBeInTheDocument();
     expect(screen.getByText("P&L")).toBeInTheDocument();

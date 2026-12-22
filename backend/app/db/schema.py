@@ -2,7 +2,7 @@
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS users_profile (
-    id TEXT PRIMARY KEY,
+    id TEXT PRIMARY KEY DEFAULT 'default',
     cash_balance REAL NOT NULL DEFAULT 10000.0,
     created_at TEXT NOT NULL
 );

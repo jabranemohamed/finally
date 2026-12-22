@@ -6,6 +6,9 @@ import { formatPrice, formatPercent } from "@/lib/format";
 import { addToWatchlist, removeFromWatchlist } from "@/lib/api";
 import Sparkline from "./Sparkline";
 
+/** Must match the animation duration of .price-flash-* in app/globals.css. */
+const FLASH_MS = 500;
+
 interface WatchlistProps {
   items: WatchlistItem[];
   prices: PriceMap;
@@ -24,46 +27,82 @@ export default function Watchlist({
   onRefresh,
 }: WatchlistProps) {
   const [addInput, setAddInput] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const prevPricesRef = useRef<Record<string, number>>({});
   const rowRefs = useRef<Record<string, HTMLTableRowElement | null>>({});
+  const flashTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
-  // Apply flash CSS classes directly to DOM elements
+  // Flash each row green on an uptick and red on a downtick, then strip the
+  // class again once the animation has finished. One timer per ticker, replaced
+  // rather than stacked, and all of them cleared on unmount so nothing leaks
+  // across rerenders.
   useEffect(() => {
+    const timers = flashTimers.current;
+
     for (const [ticker, update] of Object.entries(prices)) {
       const prev = prevPricesRef.current[ticker];
-      if (prev !== undefined && prev !== update.price) {
-        const row = rowRefs.current[ticker];
-        if (row) {
-          const cls = update.price > prev ? "price-flash-up" : "price-flash-down";
-          row.classList.remove("price-flash-up", "price-flash-down");
-          // Force reflow to restart animation
-          void row.offsetWidth;
-          row.classList.add(cls);
-        }
-      }
       prevPricesRef.current[ticker] = update.price;
+
+      if (prev === undefined || prev === update.price) continue;
+
+      const row = rowRefs.current[ticker];
+      if (!row) continue;
+
+      const cls = update.price > prev ? "price-flash-up" : "price-flash-down";
+      clearTimeout(timers[ticker]);
+      row.classList.remove("price-flash-up", "price-flash-down");
+      // Force a reflow so the animation restarts even on a back-to-back tick.
+      void row.offsetWidth;
+      row.classList.add(cls);
+
+      timers[ticker] = setTimeout(() => {
+        row.classList.remove("price-flash-up", "price-flash-down");
+        delete timers[ticker];
+      }, FLASH_MS);
     }
   }, [prices]);
 
+  useEffect(() => {
+    const timers = flashTimers.current;
+    return () => {
+      for (const timer of Object.values(timers)) clearTimeout(timer);
+    };
+  }, []);
+
   const handleAdd = useCallback(async () => {
     const ticker = addInput.trim().toUpperCase();
-    if (!ticker) return;
-    await addToWatchlist(ticker);
-    setAddInput("");
-    onRefresh();
-  }, [addInput, onRefresh]);
+    if (!ticker || busy) return;
+
+    setBusy(true);
+    setError(null);
+    try {
+      await addToWatchlist(ticker);
+      setAddInput("");
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Could not add ${ticker}`);
+    } finally {
+      setBusy(false);
+    }
+  }, [addInput, busy, onRefresh]);
 
   const handleRemove = useCallback(
     async (ticker: string, e: React.MouseEvent) => {
       e.stopPropagation();
-      await removeFromWatchlist(ticker);
-      onRefresh();
+      setError(null);
+      try {
+        await removeFromWatchlist(ticker);
+        onRefresh();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : `Could not remove ${ticker}`);
+      }
     },
     [onRefresh]
   );
 
   return (
-    <div className="flex flex-col h-full">
+    <div data-testid="watchlist" className="flex flex-col h-full">
       <div className="flex items-center justify-between px-3 py-2 border-b border-border">
         <h2 className="text-xs font-bold text-text-secondary uppercase tracking-wider">
           Watchlist
@@ -73,18 +112,35 @@ export default function Watchlist({
             type="text"
             value={addInput}
             onChange={(e) => setAddInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleAdd()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleAdd();
+            }}
             placeholder="Add ticker"
-            className="w-20 bg-bg-primary border border-border rounded px-1.5 py-0.5 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent-blue"
+            aria-label="Add ticker"
+            data-testid="watchlist-add-input"
+            className="w-20 bg-bg-primary border border-border rounded px-1.5 py-0.5 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent-blue uppercase"
           />
           <button
             onClick={handleAdd}
-            className="text-xs text-accent-blue hover:text-accent-yellow px-1"
+            disabled={busy}
+            aria-label="Add ticker to watchlist"
+            data-testid="watchlist-add-button"
+            className="text-xs text-accent-blue hover:text-accent-yellow px-1 disabled:opacity-50"
           >
             +
           </button>
         </div>
       </div>
+
+      {error && (
+        <div
+          data-testid="watchlist-error"
+          role="alert"
+          className="px-3 py-1 text-xs text-loss border-b border-border"
+        >
+          {error}
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto">
         <table className="w-full text-xs">
@@ -108,19 +164,30 @@ export default function Watchlist({
               return (
                 <tr
                   key={item.ticker}
-                  ref={(el) => { rowRefs.current[item.ticker] = el; }}
+                  ref={(el) => {
+                    rowRefs.current[item.ticker] = el;
+                  }}
                   onClick={() => onSelectTicker(item.ticker)}
+                  data-testid={`watchlist-row-${item.ticker}`}
+                  data-ticker={item.ticker}
                   className={`cursor-pointer border-b border-border/50 hover:bg-bg-hover transition-colors ${
                     isSelected ? "bg-bg-hover" : ""
                   }`}
                 >
-                  <td className="px-3 py-1.5 font-bold text-text-primary">
+                  <td
+                    data-testid={`watchlist-ticker-${item.ticker}`}
+                    className="px-3 py-1.5 font-bold text-text-primary"
+                  >
                     {item.ticker}
                   </td>
-                  <td className="text-right px-2 py-1.5 tabular-nums">
+                  <td
+                    data-testid={`watchlist-price-${item.ticker}`}
+                    className="text-right px-2 py-1.5 tabular-nums"
+                  >
                     {formatPrice(price)}
                   </td>
                   <td
+                    data-testid={`watchlist-change-${item.ticker}`}
                     className={`text-right px-2 py-1.5 tabular-nums ${
                       direction === "up"
                         ? "text-gain"
@@ -131,12 +198,17 @@ export default function Watchlist({
                   >
                     {formatPercent(changePct)}
                   </td>
-                  <td className="text-right px-3 py-1.5">
+                  <td
+                    data-testid={`watchlist-sparkline-${item.ticker}`}
+                    className="text-right px-3 py-1.5"
+                  >
                     <Sparkline data={getHistory(item.ticker)} />
                   </td>
                   <td className="pr-2">
                     <button
                       onClick={(e) => handleRemove(item.ticker, e)}
+                      data-testid={`watchlist-remove-${item.ticker}`}
+                      aria-label={`Remove ${item.ticker} from watchlist`}
                       className="text-text-muted hover:text-loss text-xs leading-none"
                       title="Remove from watchlist"
                     >

@@ -1,18 +1,61 @@
-frontend/node_modules
-frontend/out
-frontend/.next
-backend/.venv
-backend/__pycache__
-backend/static
-db/finally.db
-db/finally.db-journal
-db/finally.db-wal
-.git
+# Keeps the build context small, the image clean, and secrets out of layers.
+# Nothing listed here may be needed by a COPY in the Dockerfile — note that
+# backend/README.md IS needed (hatchling reads it), so no blanket *.md rule.
+
+# --- secrets: never bake these into an image ---
 .env
-*.pyc
-__pycache__
+.env.*
+**/.env
+**/.env.*
+
+# --- VCS, editors, agent and CI metadata ---
+.git
+.gitignore
+.github
+.idea
+.vscode
 .claude
+**/.claude
+.DS_Store
+**/.DS_Store
+
+# --- docs / project-internal material ---
 planning
+LICENSE
+
+# --- the E2E stack: browser deps stay out of the production image ---
 test
-.ruff_cache
-.pytest_cache
+
+# --- node: installed fresh by `npm ci` inside stage 1 ---
+**/node_modules
+**/.next
+**/out
+frontend/coverage
+
+# Frontend unit tests are not part of the production bundle. Excluding them
+# also keeps a type error in a test file from breaking the production build.
+frontend/__tests__
+frontend/jest.config.ts
+frontend/jest.setup.ts
+
+# --- python: the venv is rebuilt by `uv sync` inside stage 2 ---
+**/.venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/.coverage
+**/htmlcov
+backend/tests
+backend/market_data_demo.py
+
+# --- runtime data: the database lives in the volume, never in the image ---
+db/*.db
+db/*.db-journal
+db/*.db-wal
+db/*.db-shm
+backend/static
+
+# --- misc ---
+*.log

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePrices } from "@/lib/use-prices";
 import { getPortfolio, getWatchlist } from "@/lib/api";
+import { applyLivePrices, computeTotalValue } from "@/lib/portfolio";
 import type { Portfolio, WatchlistItem } from "@/lib/types";
 import Header from "@/components/Header";
 import Watchlist from "@/components/Watchlist";
@@ -13,21 +14,23 @@ import PnlChart from "@/components/PnlChart";
 import TradeBar from "@/components/TradeBar";
 import ChatPanel from "@/components/ChatPanel";
 
+/** How often to re-pull cash and positions from the REST API. */
+const POLL_MS = 5000;
+const STARTING_CASH = 10000;
+
 async function fetchPortfolio(setter: (p: Portfolio) => void) {
   try {
-    const data = await getPortfolio();
-    setter(data);
+    setter(await getPortfolio());
   } catch {
-    // Retry on next interval
+    // Transient - the next poll will pick it up.
   }
 }
 
 async function fetchWatchlist(setter: (w: WatchlistItem[]) => void) {
   try {
-    const data = await getWatchlist();
-    setter(data);
+    setter(await getWatchlist());
   } catch {
-    // Retry on next interval
+    // Transient - the next poll will pick it up.
   }
 }
 
@@ -37,7 +40,7 @@ export default function Home() {
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([]);
   const [userSelectedTicker, setUserSelectedTicker] = useState<string | null>(null);
 
-  // Derive the effective selected ticker: user selection, or first watchlist item
+  // Effective selection: whatever the user clicked, else the first watchlist row.
   const selectedTicker = useMemo(() => {
     if (userSelectedTicker) return userSelectedTicker;
     return watchlist.length > 0 ? watchlist[0].ticker : null;
@@ -52,27 +55,38 @@ export default function Home() {
     fetchWatchlist(setWatchlist);
   }, []);
 
-  // Periodic data refresh via subscription to external system (API)
   useEffect(() => {
     fetchPortfolio(setPortfolio);
     fetchWatchlist(setWatchlist);
     const interval = setInterval(() => {
       fetchPortfolio(setPortfolio);
       fetchWatchlist(setWatchlist);
-    }, 5000);
+    }, POLL_MS);
     return () => clearInterval(interval);
   }, []);
 
+  // Re-price the polled positions against the live stream so P&L, the heatmap
+  // and the header total move with the ticks instead of stepping every 5s.
+  const cashBalance = portfolio?.cash_balance ?? STARTING_CASH;
+
+  const livePositions = useMemo(
+    () => applyLivePrices(portfolio?.positions ?? [], prices),
+    [portfolio, prices]
+  );
+
+  const liveTotalValue = useMemo(
+    () => computeTotalValue(cashBalance, livePositions),
+    [cashBalance, livePositions]
+  );
+
+  const selectedPrice = selectedTicker ? prices[selectedTicker]?.price : undefined;
+
   return (
     <div className="h-screen flex flex-col overflow-hidden">
-      <Header
-        totalValue={portfolio?.total_value ?? 10000}
-        cashBalance={portfolio?.cash_balance ?? 10000}
-        status={status}
-      />
+      <Header totalValue={liveTotalValue} cashBalance={cashBalance} status={status} />
 
       <div className="flex-1 flex min-h-0">
-        {/* Left column: Watchlist + Trade bar */}
+        {/* Left column: watchlist over the trade bar */}
         <div className="w-80 flex flex-col border-r border-border bg-bg-panel shrink-0">
           <div className="flex-1 min-h-0">
             <Watchlist
@@ -87,22 +101,24 @@ export default function Home() {
           <TradeBar prices={prices} onTradeExecuted={refreshAll} />
         </div>
 
-        {/* Center: Charts + Positions */}
+        {/* Centre: charts over positions */}
         <div className="flex-1 flex flex-col min-w-0">
-          {/* Top row: Price Chart + Portfolio Heatmap */}
           <div className="flex-1 flex min-h-0">
             <div className="flex-[2] border-r border-border min-w-0">
-              <PriceChart ticker={selectedTicker} getHistory={getHistory} />
+              <PriceChart
+                ticker={selectedTicker}
+                getHistory={getHistory}
+                livePrice={selectedPrice}
+              />
             </div>
             <div className="flex-1 min-w-0">
-              <PortfolioHeatmap positions={portfolio?.positions ?? []} />
+              <PortfolioHeatmap positions={livePositions} />
             </div>
           </div>
 
-          {/* Bottom row: Positions + P&L Chart */}
           <div className="h-[40%] flex border-t border-border min-h-0">
             <div className="flex-1 border-r border-border min-w-0">
-              <PositionsTable positions={portfolio?.positions ?? []} />
+              <PositionsTable positions={livePositions} />
             </div>
             <div className="flex-1 min-w-0">
               <PnlChart />
@@ -110,7 +126,7 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Right column: Chat panel */}
+        {/* Right column: AI chat */}
         <div className="w-80 shrink-0">
           <ChatPanel onTradeExecuted={refreshAll} />
         </div>

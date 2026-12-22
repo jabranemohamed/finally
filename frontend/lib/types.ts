@@ -27,6 +27,7 @@ export interface Position {
 export interface Portfolio {
   cash_balance: number;
   total_value: number;
+  total_unrealized_pnl: number;
   positions: Position[];
 }
 
@@ -47,14 +48,17 @@ export interface TradeResponse {
   executed_at: string;
 }
 
-/** Watchlist item from GET /api/watchlist */
+/**
+ * Watchlist item from GET /api/watchlist.
+ * Price fields are null until the price cache has seen the ticker at least once.
+ */
 export interface WatchlistItem {
   ticker: string;
-  price?: number;
-  previous_price?: number;
-  change?: number;
-  change_percent?: number;
-  direction?: "up" | "down" | "flat";
+  price?: number | null;
+  previous_price?: number | null;
+  change?: number | null;
+  change_percent?: number | null;
+  direction?: "up" | "down" | "flat" | null;
 }
 
 /** Portfolio snapshot for P&L chart */
@@ -89,5 +93,9 @@ export interface ChatResponse {
   message: ChatMessage;
 }
 
-/** Connection status for SSE */
-export type ConnectionStatus = "connected" | "connecting" | "disconnected";
+/**
+ * Connection status for the SSE stream.
+ * Mirrors the `data-status` values in planning/TESTIDS.md:
+ * green = connected, yellow = reconnecting, red = disconnected.
+ */
+export type ConnectionStatus = "connected" | "reconnecting" | "disconnected";

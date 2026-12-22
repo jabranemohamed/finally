@@ -14,6 +14,10 @@ import type { PortfolioSnapshot } from "@/lib/types";
 import { getPortfolioHistory } from "@/lib/api";
 import { formatCurrency } from "@/lib/format";
 
+/** The backend records a snapshot every 30s and after every trade. */
+const POLL_MS = 15000;
+const STARTING_CASH = 10000;
+
 export default function PnlChart() {
   const [data, setData] = useState<PortfolioSnapshot[]>([]);
 
@@ -25,12 +29,12 @@ export default function PnlChart() {
         const snapshots = await getPortfolioHistory();
         if (active) setData(snapshots);
       } catch {
-        // Will retry on next interval
+        // Transient - the next poll will pick it up.
       }
     }
 
     load();
-    const interval = setInterval(load, 30000);
+    const interval = setInterval(load, POLL_MS);
     return () => {
       active = false;
       clearInterval(interval);
@@ -45,12 +49,12 @@ export default function PnlChart() {
     value: s.total_value,
   }));
 
-  const startValue = 10000;
-  const lastValue = chartData.length > 0 ? chartData[chartData.length - 1].value : startValue;
-  const isPositive = lastValue >= startValue;
+  const lastValue =
+    chartData.length > 0 ? chartData[chartData.length - 1].value : STARTING_CASH;
+  const isPositive = lastValue >= STARTING_CASH;
 
   return (
-    <div className="flex flex-col h-full">
+    <div data-testid="pnl-chart" className="flex flex-col h-full">
       <div className="px-3 py-2 border-b border-border">
         <h2 className="text-xs font-bold text-text-secondary uppercase tracking-wider">
           Portfolio P&L
@@ -58,7 +62,10 @@ export default function PnlChart() {
       </div>
       <div className="flex-1 min-h-0 p-2">
         {chartData.length < 2 ? (
-          <div className="flex items-center justify-center h-full text-text-muted text-xs">
+          <div
+            data-testid="pnl-chart-empty"
+            className="flex items-center justify-center h-full text-text-muted text-xs"
+          >
             Waiting for portfolio history...
           </div>
         ) : (

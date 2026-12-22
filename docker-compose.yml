@@ -1,12 +1,27 @@
+# Optional convenience wrapper around the same single container the scripts run.
+#
+#   docker compose up -d --build     # start (builds on first run)
+#   docker compose down              # stop; the named volume is NOT removed
+#
+# Uses the same image, container and volume names as scripts/start_mac.sh and
+# scripts/start_windows.ps1, so the two are interchangeable (run one at a time).
+
 services:
   finally:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: finally
+    container_name: finally
     ports:
-      - "8000:8000"
+      - "${PORT:-8000}:8000"
     volumes:
       - finally-data:/app/db
     env_file:
       - .env
+    restart: unless-stopped
 
 volumes:
   finally-data:
+    # Fixed name so `docker compose` and the start scripts share one database.
+    name: finally-data
